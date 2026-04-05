@@ -1,0 +1,95 @@
+import cv2
+from ultralytics import YOLO
+import time
+
+model = YOLO("yolov8n.pt")
+cap = cv2.VideoCapture("rtsp://admin:Nvr@spritle@172.16.16.29:554/streaming/channels/1")
+
+if not cap.isOpened():
+    print("Error: Cannot open video")
+    exit()
+
+AC_STATUS = "OFF"
+last_seen = time.time()  
+THRESHOLD = 20
+prev_time = 0
+
+# ROI (Adjust based on your frame)
+x1, y1 = 200, 100
+x2, y2 = 650, 500
+
+person_detected_time = None
+ON_DELAY = 3
+
+while True:
+    ret, frame = cap.read()
+
+    frame = cv2.resize(frame, (800, 600))
+
+    if not ret:
+        break
+
+    results = model(frame, classes=[0],conf=0.5,verbose=False)
+
+    curr_time = time.time()
+    fps = 1 / (curr_time - prev_time) if prev_time != 0 else 0
+    prev_time = curr_time
+
+    person_count = 0
+
+    ZONE = (200, 100, 600, 500) 
+
+   
+    person_inside = 0
+
+    for r in results:
+        for box in r.boxes:
+            cls = int(box.cls[0])
+
+            if cls == 0:  # person
+                person_count += 1
+
+                x_min, y_min, x_max, y_max = map(int, box.xyxy[0])
+
+                # Check overlap with ROI
+                if (x_min < x2 and x_max > x1 and
+                    y_min < y2 and y_max > y1):
+                    
+                    person_inside += 1
+   
+    # 🔹 AC LOGIC (inside loop)
+        if person_inside > 0:
+            if person_detected_time is None:
+                person_detected_time = time.time()
+
+            if time.time() - person_detected_time > ON_DELAY:
+                AC_STATUS = "ON"
+
+            last_seen = time.time()
+        else:
+            person_detected_time = None
+
+        if time.time() - last_seen > THRESHOLD:
+            AC_STATUS = "OFF"
+    print("Inside ROI:", person_inside)
+    annotated = results[0].plot()
+
+    cv2.putText(annotated, f"FPS: {int(fps)}", (10,110),
+            cv2.FONT_HERSHEY_SIMPLEX, 1, (0,255,255), 2)
+
+    cv2.rectangle(annotated, (ZONE[0], ZONE[1]), (ZONE[2], ZONE[3]), (255,255,0), 2)
+
+    cv2.putText(annotated, f"People: {person_count}", (10,30),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (0,255,0), 2)
+
+    cv2.putText(annotated, f"AC: {AC_STATUS}", (10,70),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (255,0,0), 2)
+
+    cv2.imshow("Smart AC", annotated)
+
+    if cv2.waitKey(1) & 0xFF == 27:
+        break
+print("Total:", person_count, "Inside:", person_inside)
+#print(results)
+cap.release()
+cv2.destroyAllWindows()

@@ -1,0 +1,66 @@
+import cv2
+from ultralytics import YOLO
+import time
+
+# Load YOLO model
+model = YOLO("yolov8s.pt")
+
+# RTSP Camera
+cap = cv2.VideoCapture("rtsp://admin:Nvr@spritle@172.16.16.29:554/streaming/channels/1")
+
+if not cap.isOpened():
+    print("Error: Cannot open video")
+    exit()
+
+AC_STATUS = "OFF"
+last_seen = time.time()
+THRESHOLD = 10   # seconds delay before turning OFF
+
+while True:
+    ret, frame = cap.read()
+
+    if not ret:
+        print("Frame not received")
+        break
+
+    frame = cv2.resize(frame, (800, 600))
+
+    # Run YOLO
+    results = model(frame, classes=[0],conf=0.5,verbose=False)
+
+    person_count = 0
+
+    # Count persons
+    for r in results:
+        for box in r.boxes:
+            cls = int(box.cls[0])
+            if cls == 0:   # 0 = person
+                person_count += 1
+
+    # 🔹 AC Logic (Simple)
+    if person_count > 0:
+        last_seen = time.time()
+        AC_STATUS = "ON"
+    else:
+        if time.time() - last_seen > THRESHOLD:
+            AC_STATUS = "OFF"
+
+    # Draw detections
+    annotated = results[0].plot()
+
+    # Display info
+    cv2.putText(annotated, f"People: {person_count}", (10,30),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (0,255,0), 2)
+
+    cv2.putText(annotated, f"AC: {AC_STATUS}", (10,70),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (255,0,0), 2)
+
+    cv2.imshow("Smart AC", annotated)
+
+    # Press ESC to exit
+    if cv2.waitKey(1) & 0xFF == 27:
+        print("Exiting...")
+        break
+
+cap.release()
+cv2.destroyAllWindows() 
